@@ -1,0 +1,57 @@
+name: Build AvaDownloader Windows Setup
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-setup:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PyInstaller & PyWebView
+        run: pip install pyinstaller pywebview
+
+      - name: Download bundled yt-dlp.exe & FFmpeg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "bundled_bin" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "bundled_bin\yt-dlp.exe"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
+          $ffBin = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $fpBin = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Copy-Item $ffBin.FullName "bundled_bin\ffmpeg.exe"
+          Copy-Item $fpBin.FullName "bundled_bin\ffprobe.exe"
+
+      - name: Build AvaDownloader.exe with Custom Icon
+        shell: pwsh
+        run: |
+          pyinstaller --onedir --noconsole --icon=ava_icon.ico --name=AvaDownloader --collect-all webview AvaDownloader.py
+          New-Item -ItemType Directory -Force -Path "dist\AvaDownloader\bin" | Out-Null
+          Copy-Item "bundled_bin\*" "dist\AvaDownloader\bin\"
+          Copy-Item "ava_icon.ico" "dist\AvaDownloader\ava_icon.ico"
+
+      - name: Build Windows Installer (AvaDownloader-Setup.exe) with Desktop Icon
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc installer.iss
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: AvaDownloader-Windows-Setup
+          path: output/AvaDownloader-Setup.exe
